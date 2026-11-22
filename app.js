@@ -1,29 +1,28 @@
-/* ================= 政治理论考前200题 —— 粉笔风格答题系统 ================= */
+/* ================= 政治理论考前200题 —— 刷题系统 ================= */
 (function () {
   'use strict';
 
-  // ---------- 常量 ----------
   const LETTERS = ['A', 'B', 'C', 'D'];
-  const STORAGE_KEY = 'zz200_records_v1';   // 答题记录
-  const PROGRESS_KEY = 'zz200_progress_v1'; // 进行中的练习进度
-  const SETTING_KEY = 'zz200_settings_v1';  // 设置（题数/模式）
+  const STORAGE_KEY = 'zz200_records_v2';
+  const PROGRESS_KEY = 'zz200_progress_v2';
+  const SETTING_KEY = 'zz200_settings_v2';
+  const FAVORITE_KEY = 'zz200_favorites_v2';
 
-  // ---------- 全局状态 ----------
   const state = {
-    view: 'home',        // home | quiz | result | history | review
-    mode: 'order',       // order 顺序 | random 随机
-    count: 10,           // 本次练习题数
-    questions: [],       // 本次练习题目（已按模式排列）
-    answers: {},         // 题id -> 用户选的字母
-    current: 0,          // 当前题目在 questions 中的索引
-    startTime: null,     // 开始时间戳
-    elapsed: 0,          // 已用秒数
+    view: 'home',        // home | quiz | result | history | favorite | review
+    mode: 'order',       // order | random
+    practiceType: 'exam',// exam 考试 | recite 背题
+    count: 10,
+    questions: [],
+    answers: {},
+    current: 0,
+    startTime: null,
+    elapsed: 0,
     timerId: null,
-    reviewId: null,      // 回顾的错题记录id
-    submitted: false,    // 是否已提交
+    submitted: false,
+    lastRecord: null,
   };
 
-  // ---------- DOM ----------
   const $ = (sel) => document.querySelector(sel);
   const page = $('#page');
   const topbarTitle = $('#topbarTitle');
@@ -32,111 +31,56 @@
   const btnMenu = $('#btnMenu');
   const btnSubmit = $('#btnSubmit');
   const btnCard = $('#btnCard');
-  const progressText = $('#progressText');
   const cardMask = $('#cardMask');
   const confirmMask = $('#confirmMask');
   const toastEl = $('#toast');
 
-  // ================= 工具函数 =================
+  // ================= 工具 =================
   function toast(msg) {
     toastEl.textContent = msg;
     toastEl.style.display = 'block';
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => { toastEl.style.display = 'none'; }, 1800);
+    toast._t = setTimeout(() => { toastEl.style.display = 'none'; }, 1600);
   }
+  function loadJSON(key, def) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
+  function saveJSON(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+  function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec/60), s = sec%60; return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'); }
+  function fmtDate(ts) { const d = new Date(ts); const p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
+  function getQuestion(id) { return QUESTIONS.find(q => q.id === id) || null; }
+  function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
-  function loadJSON(key, def) {
-    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; }
-    catch (e) { return def; }
-  }
-  function saveJSON(key, val) {
-    localStorage.setItem(key, JSON.stringify(val));
-  }
-
-  function fmtTime(sec) {
-    sec = Math.max(0, Math.floor(sec));
-    const m = Math.floor(sec / 60), s = sec % 60;
-    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-  }
-
-  function fmtDate(ts) {
-    const d = new Date(ts);
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-  }
-
-  // 从 QUESTIONS 获取题目对象
-  function getQuestion(id) {
-    return QUESTIONS.find(q => q.id === id) || null;
-  }
-
-  // ================= 记录管理 =================
+  // ================= 记录 =================
   function getRecords() { return loadJSON(STORAGE_KEY, []); }
   function saveRecords(r) { saveJSON(STORAGE_KEY, r); }
-
-  // 已完成（做对）的题目 id 集合 —— 用于"续做未完成题"
   function getDoneIds() {
-    const recs = getRecords();
     const done = new Set();
-    recs.forEach(r => {
-      (r.correct || []).forEach(id => done.add(id));
-    });
+    getRecords().forEach(r => (r.correct || []).forEach(id => done.add(id)));
     return done;
   }
-
-  function getSettings() {
-    return loadJSON(SETTING_KEY, { count: 10, mode: 'order' });
+  function getFavorites() { return loadJSON(FAVORITE_KEY, []); }
+  function saveFavorites(f) { saveJSON(FAVORITE_KEY, f); }
+  function toggleFavorite(qid) {
+    const f = getFavorites();
+    const i = f.indexOf(qid);
+    if (i >= 0) { f.splice(i, 1); saveFavorites(f); return false; }
+    else { f.push(qid); saveFavorites(f); return true; }
   }
-  function saveSettings() {
-    saveJSON(SETTING_KEY, { count: state.count, mode: state.mode });
-  }
+  function isFavorite(qid) { return getFavorites().includes(qid); }
 
-  function clearAllRecords() {
-    saveRecords([]);
-    localStorage.removeItem(PROGRESS_KEY);
-  }
+  function getSettings() { return loadJSON(SETTING_KEY, { count: 10, mode: 'order', practiceType: 'exam' }); }
+  function saveSettings() { saveJSON(SETTING_KEY, { count: state.count, mode: state.mode, practiceType: state.practiceType }); }
+  function clearAllRecords() { saveRecords([]); localStorage.removeItem(PROGRESS_KEY); }
 
-  // ================= 出题逻辑 =================
-  // 根据设置生成本次练习的题目列表
+  // ================= 出题 =================
   function buildQuestionList() {
-    const total = QUESTIONS.length;
-    const count = Math.min(state.count, total);
-    let pool;
-
-    if (state.mode === 'random') {
-      // 随机：从未完成（未做对）的题目中随机抽
-      const done = getDoneIds();
-      const pending = QUESTIONS.filter(q => !done.has(q.id));
-      if (pending.length === 0) {
-        // 全部做完，允许重新随机全部
-        pool = shuffle([...QUESTIONS]);
-        toast('全部题目已刷完，已重新随机');
-      } else {
-        pool = shuffle(pending);
-      }
-    } else {
-      // 顺序：从未完成的题目中按题号顺序取
-      const done = getDoneIds();
-      const pending = QUESTIONS.filter(q => !done.has(q.id));
-      if (pending.length === 0) {
-        pool = [...QUESTIONS]; // 全部做完，从头再来
-        toast('全部题目已刷完，重新开始');
-      } else {
-        pool = pending; // 已按 id 顺序
-      }
-    }
-
-    return pool.slice(0, count);
+    const count = Math.min(state.count, QUESTIONS.length);
+    const done = getDoneIds();
+    let pending = QUESTIONS.filter(q => !done.has(q.id));
+    if (pending.length === 0) { pending = [...QUESTIONS]; toast('已刷完全部题目，重新开始'); }
+    if (state.mode === 'random') pending = shuffle(pending);
+    return pending.slice(0, count);
   }
-
-  function shuffle(arr) {
-    const a = [...arr];
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-  }
+  function shuffle(arr) { const a=[...arr]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 
   // ================= 计时 =================
   function startTimer() {
@@ -144,139 +88,134 @@
     state.startTime = Date.now() - state.elapsed * 1000;
     state.timerId = setInterval(() => {
       state.elapsed = Math.floor((Date.now() - state.startTime) / 1000);
-      const clockEl = document.querySelector('.quiz-timer .clock');
-      if (clockEl) clockEl.textContent = fmtTime(state.elapsed);
+      const el = document.querySelector('.quiz-timer .clock');
+      if (el) el.textContent = fmtTime(state.elapsed);
     }, 1000);
   }
-  function stopTimer() {
-    if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
-  }
+  function stopTimer() { if (state.timerId) { clearInterval(state.timerId); state.timerId = null; } }
 
-  // ================= 视图渲染 =================
+  // ================= 视图 =================
   function setView(view) {
     state.view = view;
-    if (view === 'quiz') {
-      bottombar.style.display = 'flex';
-      btnBack.style.display = 'flex';
-    } else {
-      bottombar.style.display = 'none';
-      btnBack.style.display = view === 'home' ? 'none' : 'flex';
-    }
+    const inQuiz = (view === 'quiz' || view === 'review');
+    bottombar.style.display = inQuiz ? 'flex' : 'none';
+    btnBack.style.display = view === 'home' ? 'none' : 'flex';
+    btnMenu.style.display = 'flex';
   }
-
   function render() {
     switch (state.view) {
       case 'home': renderHome(); break;
       case 'quiz': renderQuiz(); break;
       case 'result': renderResult(); break;
       case 'history': renderHistory(); break;
+      case 'favorite': renderFavorite(); break;
       case 'review': renderReview(); break;
     }
   }
 
-  // ---------- 首页 ----------
+  // ================= 首页 =================
   function renderHome() {
     topbarTitle.textContent = '政治理论考前200题';
     btnBack.style.display = 'none';
-    const done = getDoneIds();
-    const doneCount = done.size;
+    const doneCount = getDoneIds().size;
     const total = QUESTIONS.length;
     const records = getRecords();
+    const favCount = getFavorites().length;
+    const wrongCount = getWrongIds().size;
 
     page.innerHTML = `
       <div class="home">
         <div class="home-hero">
           <h1>政治理论考前刷题</h1>
-          <p>共 ${total} 题 · 已掌握 ${doneCount} 题 · 累计练习 ${records.length} 次</p>
-          <div class="progress-bar" style="background:rgba(255,255,255,0.3);margin-top:12px;">
-            <div class="progress-bar-inner" style="background:#fff;width:${(doneCount/total*100).toFixed(1)}%;"></div>
-          </div>
+          <p>已掌握 ${doneCount}/${total} 题</p>
+          <div class="home-progress"><div style="width:${(doneCount/total*100).toFixed(1)}%"></div></div>
         </div>
 
         <div class="section-card">
-          <div class="section-title">本次练习题数</div>
+          <div class="section-title">练习题数</div>
           <div class="count-group">
-            ${[10, 20, 30, 50, 100].map(n => `
-              <div class="count-item ${state.count===n?'active':''}" data-count="${n}">${n}题</div>
-            `).join('')}
+            ${[10,20,30,50,100].map(n => `<div class="count-item ${state.count===n?'active':''}" data-count="${n}">${n}</div>`).join('')}
           </div>
         </div>
 
         <div class="section-card">
           <div class="section-title">出题方式</div>
           <div class="mode-group">
-            <div class="mode-item ${state.mode==='order'?'active':''}" data-mode="order">按顺序出题</div>
-            <div class="mode-item ${state.mode==='random'?'active':''}" data-mode="random">随机出题</div>
+            <div class="mode-item ${state.mode==='order'?'active':''}" data-mode="order">顺序</div>
+            <div class="mode-item ${state.mode==='random'?'active':''}" data-mode="random">随机</div>
           </div>
-          <div class="progress-info" style="margin-top:10px;">
-            <span>顺序：按题号续做未完成题</span>
-          </div>
-          <div class="progress-info">
-            <span>随机：从错题/未做题中随机抽</span>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">练习模式</div>
+          <div class="mode-group">
+            <div class="mode-item ${state.practiceType==='exam'?'active':''}" data-ptype="exam">考试</div>
+            <div class="mode-item ${state.practiceType==='recite'?'active':''}" data-ptype="recite">背题</div>
           </div>
         </div>
 
         <button class="btn-primary" id="btnStart">开始练习</button>
 
-        <div style="height:14px;"></div>
-        <button class="btn-outline" id="btnHistory">答题记录（${records.length}）</button>
-        <button class="btn-outline danger" id="btnClear">清空所有练习记录</button>
+        <div class="home-tabs">
+          <div class="home-tab" id="tabWrong"><span class="tab-num">${wrongCount}</span>错题</div>
+          <div class="home-tab" id="tabFav"><span class="tab-num">${favCount}</span>收藏</div>
+          <div class="home-tab" id="tabHistory"><span class="tab-num">${records.length}</span>记录</div>
+        </div>
+
+        <div style="height:16px;"></div>
+        <button class="btn-outline" id="btnClear">清空记录</button>
       </div>
     `;
 
-    // 绑定题数
-    page.querySelectorAll('.count-item').forEach(el => {
-      el.addEventListener('click', () => {
-        state.count = parseInt(el.dataset.count);
-        saveSettings();
-        renderHome();
-      });
-    });
-    // 绑定模式
-    page.querySelectorAll('.mode-item').forEach(el => {
-      el.addEventListener('click', () => {
-        state.mode = el.dataset.mode;
-        saveSettings();
-        renderHome();
-      });
-    });
+    page.querySelectorAll('.count-item').forEach(el => el.addEventListener('click', () => { state.count = +el.dataset.count; saveSettings(); renderHome(); }));
+    page.querySelectorAll('.mode-item[data-mode]').forEach(el => el.addEventListener('click', () => { state.mode = el.dataset.mode; saveSettings(); renderHome(); }));
+    page.querySelectorAll('.mode-item[data-ptype]').forEach(el => el.addEventListener('click', () => { state.practiceType = el.dataset.ptype; saveSettings(); renderHome(); }));
 
     $('#btnStart').addEventListener('click', () => {
-      // 恢复未完成的练习？
       const saved = loadJSON(PROGRESS_KEY, null);
-      if (saved && saved.answers && Object.keys(saved.answers).length > 0 && !saved.submitted) {
-        showConfirm(
-          '继续上次练习',
-          '检测到有未提交的练习进度，是否继续？',
-          () => { resumeProgress(saved); },
-          () => { startNew(); }
-        );
+      if (saved && saved.answers && Object.keys(saved.answers).length > 0 && !saved.submitted && !saved.recite) {
+        showConfirm('继续上次练习', `上次练到第 ${saved.current+1} 题，是否继续？`, () => resumeProgress(saved), () => startNew());
       } else {
         startNew();
       }
     });
 
-    $('#btnHistory').addEventListener('click', () => setView('history') && render());
+    $('#tabWrong').addEventListener('click', () => startWrongPractice());
+    $('#tabFav').addEventListener('click', () => { setView('favorite'); render(); });
+    $('#tabHistory').addEventListener('click', () => { setView('history'); render(); });
     $('#btnClear').addEventListener('click', () => {
-      showConfirm('清空记录', '确定要清空所有练习记录吗？此操作不可恢复，清空后将重新从第1题开始。', () => {
-        clearAllRecords();
-        toast('已清空所有记录');
-        renderHome();
-      }, null, true);
+      showConfirm('清空记录', '确定清空所有练习记录和收藏吗？', () => { clearAllRecords(); saveFavorites([]); toast('已清空'); renderHome(); }, null, true);
     });
   }
 
-  function startNew() {
-    state.questions = buildQuestionList();
-    if (state.questions.length === 0) {
-      toast('暂无题目');
-      return;
-    }
+  function getWrongIds() {
+    const wrong = new Set();
+    getRecords().forEach(r => (r.wrong || []).forEach(id => wrong.add(id)));
+    return wrong;
+  }
+
+  function startWrongPractice() {
+    const wrong = [...getWrongIds()];
+    if (wrong.length === 0) { toast('暂无错题'); return; }
+    state.questions = wrong.map(id => getQuestion(id)).filter(Boolean);
+    if (state.mode === 'random') state.questions = shuffle(state.questions);
     state.answers = {};
     state.current = 0;
     state.submitted = false;
     state.elapsed = 0;
-    state.reviewId = null;
+    state.practiceType = 'exam';
+    startTimer();
+    setView('quiz');
+    render();
+  }
+
+  function startNew() {
+    state.questions = buildQuestionList();
+    if (state.questions.length === 0) { toast('暂无题目'); return; }
+    state.answers = {};
+    state.current = 0;
+    state.submitted = false;
+    state.elapsed = 0;
     saveProgress();
     setView('quiz');
     startTimer();
@@ -284,14 +223,11 @@
   }
 
   function resumeProgress(saved) {
-    state.questions = saved.questions || [];
+    state.questions = (saved.questions || []).map(q => getQuestion(q.id)).filter(Boolean);
     state.answers = saved.answers || {};
     state.current = saved.current || 0;
     state.elapsed = saved.elapsed || 0;
     state.submitted = false;
-    state.reviewId = null;
-    // 校验题目仍存在
-    state.questions = state.questions.map(q => getQuestion(q.id)).filter(Boolean);
     setView('quiz');
     startTimer();
     render();
@@ -304,144 +240,159 @@
       current: state.current,
       elapsed: state.elapsed,
       mode: state.mode,
-      count: state.count,
+      recite: state.practiceType === 'recite',
     });
   }
 
-  // ---------- 答题页 ----------
+  // ================= 答题页 =================
   function renderQuiz() {
     const q = state.questions[state.current];
-    if (!q) { setView('result'); render(); return; }
-    const doneCount = Object.keys(state.answers).length;
+    if (!q) { finishOrExit(); return; }
     const total = state.questions.length;
-
-    topbarTitle.textContent = `第 ${state.current+1}/${total} 题`;
-    progressText.textContent = `${doneCount}/${total}`;
-    btnSubmit.textContent = state.submitted ? '查看结果' : '提交';
-
     const myAns = state.answers[q.id];
-    const isReview = state.submitted; // 已提交则进入对答案模式
+    const isReview = state.submitted;
+    const isRecite = state.practiceType === 'recite';
+    const revealed = isRecite && !!myAns;  // 背题模式：选中后立即显示对错
+    const fav = isFavorite(q.id);
+
+    topbarTitle.textContent = `${state.current+1}/${total}`;
+    btnSubmit.textContent = isReview ? '返回' : '提交';
+    btnSubmit.style.display = isRecite && !isReview ? 'none' : 'flex';
+
+    const showResult = isReview || revealed;
 
     page.innerHTML = `
       <div class="quiz">
         <div class="quiz-top">
           <div class="quiz-timer">⏱ <span class="clock">${fmtTime(state.elapsed)}</span></div>
-          <div class="quiz-badge">${state.mode==='random'?'随机':'顺序'}</div>
+          <button class="fav-btn ${fav?'active':''}" id="btnFav" aria-label="收藏">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="${fav?'currentColor':'none'}" stroke="currentColor" stroke-width="2"><path d="M12 3l2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8-5.4 2.8 1-6L3.3 9.4l6-.9z"/></svg>
+          </button>
         </div>
 
         <div class="stem-card">
-          <div class="stem-label">题干（第 ${q.id} 题）</div>
+          <div class="stem-label">第 ${q.id} 题</div>
           <div class="stem-text">${esc(q.stem)}</div>
         </div>
 
-        <div class="options">
-          ${LETTERS.map((L, i) => {
-            const optText = q.options[i] || '';
-            let cls = 'option-item';
-            let tag = '';
-            if (isReview) {
-              const isCorrect = L === q.answer;
-              const isMine = L === myAns;
-              if (isCorrect) { cls += ' correct'; tag = '<span class="result-tag right">✓ 正确答案</span>'; }
-              else if (isMine) { cls += ' wrong'; tag = '<span class="result-tag wrong">✗ 你的选择</span>'; }
-              else { cls += ' dim'; }
-            } else {
-              if (myAns === L) cls += ' selected';
-            }
-            return `
-              <div class="${cls}" data-opt="${L}">
-                <div class="option-letter">${L}</div>
-                <div class="option-text">${esc(optText)}</div>
-                ${tag}
-              </div>
-            `;
-          }).join('')}
-        </div>
+        ${LETTERS.map((L, i) => {
+          const optText = q.options[i] || '';
+          let cls = 'option-item';
+          let tag = '';
+          if (showResult) {
+            const isCorrect = L === q.answer;
+            const isMine = L === myAns;
+            if (isCorrect) { cls += ' correct'; tag = '<span class="result-tag right">正确</span>'; }
+            else if (isMine) { cls += ' wrong'; tag = '<span class="result-tag wrong">错误</span>'; }
+            else { cls += ' dim'; }
+          } else if (myAns === L) {
+            cls += ' selected';
+          }
+          return `<div class="${cls}" data-opt="${L}"><div class="option-letter">${L}</div><div class="option-text">${esc(optText)}</div>${tag}</div>`;
+        }).join('')}
 
-        ${isReview ? renderAnalysisCard(q, myAns) : ''}
+        ${showResult ? renderAnalysisCard(q, myAns) : ''}
+
+        ${revealed ? `<div class="quiz-actions"><button class="btn btn-next" id="btnNext">${state.current < total-1 ? '下一题' : '完成'}</button></div>` : ''}
       </div>
     `;
 
-    // 绑定选项
     page.querySelectorAll('.option-item').forEach(el => {
       el.addEventListener('click', () => {
-        if (state.submitted) return; // 已提交不再允许作答
+        if (isReview) return;
         const L = el.dataset.opt;
-        selectOption(q.id, L);
+        if (isRecite) {
+          // 背题模式：选中即显示对错，不自动跳转
+          if (state.answers[q.id]) return; // 已选过，不允许改
+          state.answers[q.id] = L;
+          saveProgress();
+          renderQuiz();
+        } else {
+          selectOption(q.id, L);
+        }
       });
     });
 
-    // 上一题/下一题 手势（底部）
+    const favBtn = $('#btnFav');
+    if (favBtn) favBtn.addEventListener('click', () => {
+      const now = toggleFavorite(q.id);
+      toast(now ? '已收藏' : '已取消收藏');
+      renderQuiz();
+    });
+
+    const nextBtn = $('#btnNext');
+    if (nextBtn) nextBtn.addEventListener('click', () => {
+      if (state.current < total - 1) { state.current++; saveProgress(); render(); }
+      else finishOrExit();
+    });
   }
 
   function renderAnalysisCard(q, myAns) {
     const correct = myAns === q.answer;
+    const title = correct ? '回答正确' : '回答错误';
     return `
       <div class="analysis-card">
-        <div class="analysis-title">
-          ${correct ? '✓ 回答正确' : '✗ 回答错误'}
-          <span class="analysis-answer">正确答案：${q.answer}</span>
-        </div>
+        <div class="analysis-title ${correct?'right':'wrong'}">${title}</div>
+        <div class="analysis-answer">正确答案：${q.answer}</div>
         <div class="analysis-body">${esc(q.analysis || '暂无解析')}</div>
       </div>
     `;
   }
 
   function selectOption(qid, letter) {
+    if (state.answers[qid]) return; // 已作答不允许改
     state.answers[qid] = letter;
     saveProgress();
-
-    // 重新渲染当前题（高亮选中）
-    // 自动跳转下一题
     const idx = state.current;
     if (idx < state.questions.length - 1) {
       state.current = idx + 1;
       saveProgress();
       render();
     } else {
-      // 最后一题，停留在原地，提示可提交
       render();
-      toast('已完成全部题目，点击提交查看结果');
     }
   }
 
-  // ---------- 答题卡 ----------
+  function finishOrExit() {
+    // 背题模式结束后直接回首页（不计分）
+    if (state.practiceType === 'recite') {
+      stopTimer();
+      localStorage.removeItem(PROGRESS_KEY);
+      setView('home');
+      render();
+      return;
+    }
+    setView('result');
+    render();
+  }
+
+  // ================= 答题卡 =================
   function renderCard() {
     const grid = $('#cardGrid');
     const doneCount = Object.keys(state.answers).length;
     $('#cardDone').textContent = doneCount;
     $('#cardTodo').textContent = state.questions.length - doneCount;
-
     grid.innerHTML = state.questions.map((q, i) => {
       let cls = 'card-cell';
       if (state.answers[q.id]) cls += ' done';
       if (i === state.current) cls += ' current';
       return `<div class="${cls}" data-idx="${i}">${i+1}</div>`;
     }).join('');
-
-    grid.querySelectorAll('.card-cell').forEach(el => {
-      el.addEventListener('click', () => {
-        state.current = parseInt(el.dataset.idx);
-        saveProgress();
-        cardMask.style.display = 'none';
-        render();
-      });
-    });
+    grid.querySelectorAll('.card-cell').forEach(el => el.addEventListener('click', () => {
+      state.current = +el.dataset.idx;
+      saveProgress();
+      cardMask.style.display = 'none';
+      render();
+    }));
   }
 
-  // ---------- 提交 ----------
+  // ================= 提交 =================
   function submit() {
     const total = state.questions.length;
     const answered = Object.keys(state.answers).length;
     const unanswered = total - answered;
-
     if (unanswered > 0) {
-      showConfirm(
-        '确认提交',
-        `还有 ${unanswered} 题未作答，确定要提交吗？未答题将计为错误。`,
-        () => doSubmit(),
-        null
-      );
+      showConfirm('确认提交', `${unanswered} 题未作答，将计为错误。`, () => doSubmit(), null);
     } else {
       doSubmit();
     }
@@ -450,212 +401,124 @@
   function doSubmit() {
     stopTimer();
     state.submitted = true;
-
-    // 计算正确/错误
-    const correctIds = [];
-    const wrongIds = [];
+    const correctIds = [], wrongIds = [];
     let score = 0;
     state.questions.forEach(q => {
-      if (state.answers[q.id] === q.answer) {
-        score++;
-        correctIds.push(q.id);
-      } else {
-        wrongIds.push(q.id);
-      }
+      if (state.answers[q.id] === q.answer) { score++; correctIds.push(q.id); }
+      else wrongIds.push(q.id);
     });
-
     const total = state.questions.length;
-    const accuracy = total ? (score / total * 100) : 0;
-
-    // 保存记录
+    const accuracy = total ? Math.round(score / total * 100) : 0;
     const records = getRecords();
-    records.push({
-      id: Date.now(),
-      time: Date.now(),
-      total: total,
-      score: score,
-      accuracy: Math.round(accuracy),
-      elapsed: state.elapsed,
-      mode: state.mode,
-      correct: correctIds,
-      wrong: wrongIds,
-      answers: { ...state.answers },
-    });
+    records.push({ id: Date.now(), time: Date.now(), total, score, accuracy, elapsed: state.elapsed, mode: state.mode, correct: correctIds, wrong: wrongIds, answers: { ...state.answers } });
     saveRecords(records);
-
-    // 清空进行中进度
     localStorage.removeItem(PROGRESS_KEY);
-
-    // 跳转结果页
     state.lastRecord = records[records.length - 1];
     setView('result');
     render();
   }
 
-  // ---------- 结果页 ----------
+  // ================= 结果页 =================
   function renderResult() {
     const r = state.lastRecord;
     if (!r) { setView('home'); render(); return; }
-    const accuracy = r.accuracy;
-    const wrongQs = r.wrong.map(id => getQuestion(id)).filter(Boolean);
-
     topbarTitle.textContent = '练习结果';
-    btnBack.style.display = 'flex';
-
-    let accColor = accuracy >= 80 ? '#69f0ae' : accuracy >= 60 ? '#ffd54f' : '#ff8a80';
+    const wrongQs = r.wrong.map(id => getQuestion(id)).filter(Boolean);
 
     page.innerHTML = `
       <div class="result">
         <div class="result-score-card">
-          <div class="score-big" style="color:${accColor};">${r.score}<span style="font-size:24px;">/${r.total}</span></div>
-          <div class="score-label">正确率 ${accuracy}%</div>
+          <div class="score-big">${r.score}<span style="font-size:22px;">/${r.total}</span></div>
+          <div class="score-label">正确率 ${r.accuracy}%</div>
           <div class="score-stats">
-            <div class="score-stat-item">
-              <div class="score-stat-num">${fmtTime(r.elapsed)}</div>
-              <div class="score-stat-label">用时</div>
-            </div>
-            <div class="score-stat-item">
-              <div class="score-stat-num">${r.correct.length}</div>
-              <div class="score-stat-label">答对</div>
-            </div>
-            <div class="score-stat-item">
-              <div class="score-stat-num">${r.wrong.length}</div>
-              <div class="score-stat-label">答错</div>
-            </div>
-            <div class="score-stat-item">
-              <div class="score-stat-num">${r.mode==='random'?'随机':'顺序'}</div>
-              <div class="score-stat-label">模式</div>
-            </div>
+            <div class="score-stat-item"><div class="score-stat-num">${fmtTime(r.elapsed)}</div><div class="score-stat-label">用时</div></div>
+            <div class="score-stat-item"><div class="score-stat-num">${r.correct.length}</div><div class="score-stat-label">答对</div></div>
+            <div class="score-stat-item"><div class="score-stat-num">${r.wrong.length}</div><div class="score-stat-label">答错</div></div>
           </div>
         </div>
 
-        <div class="result-subtitle">错题回顾（${wrongQs.length}）</div>
+        <div class="result-subtitle">错题（${wrongQs.length}）</div>
         ${wrongQs.length === 0
-          ? `<div class="all-correct"><span class="emoji">🎉</span>全部答对，太棒了！</div>`
+          ? `<div class="all-correct">🎉 全部答对</div>`
           : wrongQs.map(q => `
               <div class="wrong-item" data-qid="${q.id}">
-                <div class="wrong-item-head">
-                  <span class="wrong-item-num">第${q.id}题</span>
+                <div class="wrong-item-num">${q.id}</div>
+                <div class="wrong-item-body">
+                  <div class="wrong-item-stem">${esc(q.stem)}</div>
+                  <div class="wrong-item-ans">你的答案 ${r.answers[q.id]||'未答'} · 正确 ${q.answer}</div>
                 </div>
-                <div class="wrong-item-stem">${esc(q.stem)}</div>
-                <div class="wrong-item-ans">你的答案：${r.answers[q.id]||'未答'} · 正确答案：${q.answer}</div>
-              </div>
-            `).join('')
-        }
+              </div>`).join('')}
 
-        <div style="height:14px;"></div>
+        <div style="height:16px;"></div>
         <button class="btn-primary" id="btnAgain">继续练习</button>
-        <div style="height:10px;"></div>
-        <button class="btn-outline" id="btnReviewAll">回顾全部题目</button>
       </div>
     `;
 
-    // 点击错题 → 回到题目页（对答案模式）
-    page.querySelectorAll('.wrong-item').forEach(el => {
-      el.addEventListener('click', () => {
-        const qid = parseInt(el.dataset.qid);
-        reviewQuestion(qid);
-      });
-    });
-
-    $('#btnAgain').addEventListener('click', () => {
-      setView('home');
-      render();
-    });
-    $('#btnReviewAll').addEventListener('click', () => {
-      reviewAll();
-    });
+    page.querySelectorAll('.wrong-item').forEach(el => el.addEventListener('click', () => reviewQuestion(+el.dataset.qid)));
+    $('#btnAgain').addEventListener('click', () => { setView('home'); render(); });
   }
 
-  // 回顾单个题目（对答案模式）
   function reviewQuestion(qid) {
     const q = getQuestion(qid);
     if (!q) return;
     const r = state.lastRecord;
     state.questions = [q];
-    state.answers = r ? { [q.id]: r.answers[q.id] } : {};
+    state.answers = r && r.answers ? { [q.id]: r.answers[q.id] } : {};
     state.current = 0;
     state.submitted = true;
-    state.reviewId = qid;
-    setView('review');
-    render();
-  }
-
-  // 回顾全部题目
-  function reviewAll() {
-    const r = state.lastRecord;
-    if (!r) return;
-    state.questions = r.answers ? Object.keys(r.answers).map(id => getQuestion(parseInt(id))).filter(Boolean) : [];
-    // 用记录里的题目顺序（含未答）
-    const ids = [];
-    if (r.answers) {
-      // 需要原始顺序；记录里没存顺序，用 id 排序近似
-      Object.keys(r.answers).map(Number).sort((a,b)=>a-b).forEach(id => ids.push(id));
-    }
-    state.questions = ids.map(id => getQuestion(id)).filter(Boolean);
-    state.answers = r.answers || {};
-    state.current = 0;
-    state.submitted = true;
-    state.reviewId = null;
+    state.practiceType = 'exam';
     setView('review');
     render();
   }
 
   function renderReview() {
-    // 复用 quiz 渲染，但显示对答案
     renderQuiz();
-    // 标题调整
     topbarTitle.textContent = `回顾 ${state.current+1}/${state.questions.length}`;
-    btnSubmit.textContent = '返回';
   }
 
-  // ---------- 历史记录页 ----------
+  // ================= 历史记录 =================
   function renderHistory() {
     topbarTitle.textContent = '答题记录';
     const records = getRecords().slice().reverse();
-
     page.innerHTML = `
       <div class="history">
-        ${records.length === 0
-          ? `<div class="history-empty">暂无答题记录，快去练习吧！</div>`
-          : records.map(r => `
-              <div class="history-item" data-id="${r.id}">
-                <div class="history-item-top">
-                  <span class="history-score">${r.accuracy}% <span style="font-size:12px;font-weight:400;color:#8a93a0;">(${r.score}/${r.total})</span></span>
-                  <span class="history-meta">${fmtDate(r.time)}</span>
-                </div>
-                <div class="history-detail">
-                  <span>⏱ ${fmtTime(r.elapsed)}</span>
-                  <span>✓ ${r.correct.length}</span>
-                  <span>✗ ${r.wrong.length}</span>
-                  <span>${r.mode==='random'?'随机':'顺序'}</span>
-                </div>
-              </div>
-            `).join('')}
-        ${records.length > 0 ? `<div style="height:14px;"></div><button class="btn-outline danger" id="btnClearHistory">清空全部记录</button>` : ''}
-      </div>
-    `;
-
+        ${records.length === 0 ? `<div class="list-empty">暂无记录</div>` : records.map(r => `
+          <div class="list-item" data-id="${r.id}">
+            <div class="list-item-top"><span class="list-score">${r.accuracy}%</span><span class="list-meta">${fmtDate(r.time)}</span></div>
+            <div class="list-detail"><span>${r.score}/${r.total}</span><span>⏱ ${fmtTime(r.elapsed)}</span><span>✗ ${r.wrong.length}</span></div>
+          </div>`).join('')}
+        ${records.length > 0 ? `<div style="height:16px;"></div><button class="btn-outline" id="btnClearHistory" style="color:var(--red);">清空记录</button>` : ''}
+      </div>`;
     if (records.length > 0) {
-      $('#btnClearHistory').addEventListener('click', () => {
-        showConfirm('清空记录', '确定清空全部答题记录吗？', () => {
-          clearAllRecords();
-          toast('已清空');
-          renderHistory();
-        }, null, true);
-      });
+      $('#btnClearHistory').addEventListener('click', () => showConfirm('清空记录', '确定清空全部答题记录吗？', () => { clearAllRecords(); toast('已清空'); renderHistory(); }, null, true));
     }
+    page.querySelectorAll('.list-item').forEach(el => el.addEventListener('click', () => {
+      const rec = getRecords().find(r => r.id === +el.dataset.id);
+      if (!rec) return;
+      state.lastRecord = rec;
+      state.questions = Object.keys(rec.answers).map(Number).sort((a,b)=>a-b).map(id => getQuestion(id)).filter(Boolean);
+      state.answers = rec.answers;
+      state.current = 0;
+      state.submitted = true;
+      state.practiceType = 'exam';
+      setView('review');
+      render();
+    }));
+  }
 
-    // 点击历史项 → 回顾该次错题
-    page.querySelectorAll('.history-item').forEach(el => {
-      el.addEventListener('click', () => {
-        const rid = parseInt(el.dataset.id);
-        const rec = getRecords().find(r => r.id === rid);
-        if (!rec) return;
-        state.lastRecord = rec;
-        reviewAll();
-      });
-    });
+  // ================= 收藏 =================
+  function renderFavorite() {
+    topbarTitle.textContent = '收藏';
+    const favs = getFavorites();
+    page.innerHTML = `
+      <div class="favorite">
+        ${favs.length === 0 ? `<div class="list-empty">暂无收藏</div>` : favs.map(id => {
+          const q = getQuestion(id);
+          if (!q) return '';
+          return `<div class="fav-item" data-qid="${id}"><div class="fav-item-num">第 ${id} 题</div><div class="fav-item-stem">${esc(q.stem)}</div></div>`;
+        }).join('')}
+      </div>`;
+    page.querySelectorAll('.fav-item').forEach(el => el.addEventListener('click', () => reviewQuestion(+el.dataset.qid)));
   }
 
   // ================= 确认弹窗 =================
@@ -669,24 +532,18 @@
     $('#btnCancel').onclick = () => { confirmMask.style.display = 'none'; onCancel && onCancel(); };
   }
 
-  // ================= HTML 转义 =================
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-  }
-
   // ================= 全局事件 =================
   btnBack.addEventListener('click', () => {
-    if (state.view === 'quiz' && !state.submitted) {
-      showConfirm('退出练习', '当前练习进度已保存，退出后可从首页继续。确定退出吗？', () => {
-        stopTimer();
-        saveProgress();
-        setView('home');
-        render();
-      });
+    if ((state.view === 'quiz') && !state.submitted) {
+      // 退出前自动保存进度
+      stopTimer();
+      saveProgress();
+      setView('home');
+      render();
+      toast('进度已保存');
     } else if (state.view === 'review') {
-      setView('result');
+      if (state.lastRecord && state.questions.length === 1) { setView('result'); }
+      else setView('home');
       render();
     } else {
       setView('home');
@@ -699,48 +556,62 @@
       if (state.submitted) { setView('result'); render(); }
       else submit();
     } else if (state.view === 'review') {
-      setView('result');
+      setView('home');
       render();
     }
   });
 
-  btnCard.addEventListener('click', () => {
-    renderCard();
-    cardMask.style.display = 'flex';
-  });
-
-  $('#btnCloseCard').addEventListener('click', () => { cardMask.style.display = 'none'; });
-  $('#btnCloseCardBottom').addEventListener('click', () => { cardMask.style.display = 'none'; });
+  btnCard.addEventListener('click', () => { renderCard(); cardMask.style.display = 'flex'; });
   cardMask.addEventListener('click', (e) => { if (e.target === cardMask) cardMask.style.display = 'none'; });
   confirmMask.addEventListener('click', (e) => { if (e.target === confirmMask) confirmMask.style.display = 'none'; });
 
   btnMenu.addEventListener('click', () => {
-    // 顶部菜单：快速入口
-    if (state.view === 'home') {
-      setView('history'); render();
-    } else if (state.view === 'quiz' || state.view === 'review') {
-      renderCard();
-      cardMask.style.display = 'flex';
-    }
+    if (state.view === 'quiz' || state.view === 'review') { renderCard(); cardMask.style.display = 'flex'; }
+    else { setView('home'); render(); }
   });
 
-  // 键盘快捷键（桌面调试）
+  // ================= 滑动切换题目 =================
+  let swipeStartX = 0, swipeStartY = 0, swipeTrack = false;
+  page.addEventListener('pointerdown', (e) => {
+    if (state.view !== 'quiz' && state.view !== 'review') return;
+    if (e.target.closest('.option-item') || e.target.closest('.modal-mask') || e.target.closest('.fav-btn')) return;
+    swipeStartX = e.clientX;
+    swipeStartY = e.clientY;
+    swipeTrack = true;
+  }, { passive: true });
+  page.addEventListener('pointermove', (e) => {
+    if (!swipeTrack) return;
+    if (state.view !== 'quiz' && state.view !== 'review') return;
+    const dx = e.clientX - swipeStartX;
+    const dy = e.clientY - swipeStartY;
+    // 横向位移明显大于纵向，判定为横向滑动（避免和纵向滚动冲突）
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      swipeTrack = false; // 已判定为滑动，避免重复触发
+      if (dx < 0 && state.current < state.questions.length - 1) { state.current++; saveProgress(); render(); }
+      else if (dx > 0 && state.current > 0) { state.current--; saveProgress(); render(); }
+    }
+  }, { passive: true });
+  page.addEventListener('pointerup', () => { swipeTrack = false; }, { passive: true });
+  page.addEventListener('pointercancel', () => { swipeTrack = false; }, { passive: true });
+
+  // 键盘（桌面调试）
   document.addEventListener('keydown', (e) => {
-    if (state.view !== 'quiz' || state.submitted) return;
+    if ((state.view !== 'quiz' && state.view !== 'review') || state.submitted) return;
     const key = e.key.toUpperCase();
     if (['A','B','C','D'].includes(key)) {
       const q = state.questions[state.current];
-      if (q) selectOption(q.id, key);
+      if (q && !state.answers[q.id]) {
+        if (state.practiceType === 'recite') { state.answers[q.id] = key; saveProgress(); renderQuiz(); }
+        else selectOption(q.id, key);
+      }
     }
-    if (e.key === 'ArrowLeft' && state.current > 0) { state.current--; render(); }
-    if (e.key === 'ArrowRight' && state.current < state.questions.length-1) { state.current++; render(); }
+    if (e.key === 'ArrowLeft' && state.current > 0) { state.current--; saveProgress(); render(); }
+    if (e.key === 'ArrowRight' && state.current < state.questions.length-1) { state.current++; saveProgress(); render(); }
   });
 
-  // ================= 注册 Service Worker =================
+  // ================= Service Worker =================
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./service-worker.js').catch(() => {});
-    });
+    window.addEventListener('load', () => { navigator.serviceWorker.register('./service-worker.js').catch(() => {}); });
   }
 
   // ================= 启动 =================
@@ -748,9 +619,9 @@
     const s = getSettings();
     state.count = s.count || 10;
     state.mode = s.mode || 'order';
+    state.practiceType = s.practiceType || 'exam';
     setView('home');
     render();
   }
-
   init();
 })();

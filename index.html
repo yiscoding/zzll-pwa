@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#1e88e5">
+  <meta name="theme-color" content="#5B8DEF">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="政治200题">
@@ -16,9 +16,13 @@
 <body>
   <!-- 顶部栏 -->
   <header class="topbar" id="topbar">
-    <button class="icon-btn" id="btnBack" aria-label="返回">‹</button>
+    <button class="icon-btn" id="btnBack" aria-label="返回">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
     <div class="topbar-title" id="topbarTitle">政治理论考前200题</div>
-    <button class="icon-btn" id="btnMenu" aria-label="更多">⋮</button>
+    <button class="icon-btn" id="btnMenu" aria-label="更多">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+    </button>
   </header>
 
   <!-- 主内容区 -->
@@ -26,7 +30,7 @@
 
   <!-- 底部提交栏 -->
   <footer class="bottombar" id="bottombar" style="display:none;">
-    <button class="btn-card" id="btnCard">答题卡 <span id="progressText"></span></button>
+    <button class="btn-card" id="btnCard">答题卡</button>
     <button class="btn-submit" id="btnSubmit">提交</button>
   </footer>
 
@@ -35,14 +39,12 @@
     <div class="modal-card">
       <div class="modal-header">
         <div class="modal-title">答题卡</div>
-        <button class="modal-close" id="btnCloseCard">×</button>
-      </div>
-      <div class="modal-stats">
-        <span class="stat done">已答 <b id="cardDone">0</b></span>
-        <span class="stat todo">未答 <b id="cardTodo">0</b></span>
+        <div class="modal-stats">
+          <span class="stat done">已答 <b id="cardDone">0</b></span>
+          <span class="stat todo">未答 <b id="cardTodo">0</b></span>
+        </div>
       </div>
       <div class="card-grid" id="cardGrid"></div>
-      <button class="btn-close-bottom" id="btnCloseCardBottom">关闭</button>
     </div>
   </div>
 
