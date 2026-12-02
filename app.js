@@ -1,17 +1,20 @@
-/* ================= 政治理论考前200题 —— 刷题系统 ================= */
+/* ================= 政治理论刷题系统（双题库） ================= */
 (function () {
   'use strict';
 
   const LETTERS = ['A', 'B', 'C', 'D'];
-  const STORAGE_KEY = 'zz200_records_v2';
-  const PROGRESS_KEY = 'zz200_progress_v2';
-  const SETTING_KEY = 'zz200_settings_v2';
-  const FAVORITE_KEY = 'zz200_favorites_v2';
+
+  // 题库定义
+  const BANKS = {
+    A: { name: '政治理论200题', label: '政治理论 200 题', data: () => (typeof QUESTIONS !== 'undefined' ? QUESTIONS : []) },
+    B: { name: '喵喵公考99题', label: '喵喵公考 99 题', data: () => (typeof QUESTIONS2 !== 'undefined' ? QUESTIONS2 : []) },
+  };
 
   const state = {
-    view: 'home',        // home | quiz | result | history | favorite | review
-    mode: 'order',       // order | random
-    practiceType: 'exam',// exam 考试 | recite 背题
+    view: 'home',        // home | quiz | result | history | favorite | review | select
+    bank: 'A',           // 当前题库 A/B
+    mode: 'order',
+    practiceType: 'exam',
     count: 10,
     questions: [],
     answers: {},
@@ -35,30 +38,45 @@
   const confirmMask = $('#confirmMask');
   const toastEl = $('#toast');
 
-  // ================= 工具 =================
+  // ============ 按题库隔离的存储 key ============
+  const key = (base) => `zz200_${state.bank}_${base}`;
+  const storage = {
+    records: () => key('records_v2'),
+    progress: () => key('progress_v2'),
+    settings: () => key('settings_v2'),
+    favorites: () => key('favorites_v2'),
+  };
+
+  // ============ 工具 ============
   function toast(msg) {
     toastEl.textContent = msg;
     toastEl.style.display = 'block';
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { toastEl.style.display = 'none'; }, 1600);
   }
-  function loadJSON(key, def) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
-  function saveJSON(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+  function loadJSON(k, def) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
+  function saveJSON(k, val) { localStorage.setItem(k, JSON.stringify(val)); }
   function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec/60), s = sec%60; return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'); }
   function fmtDate(ts) { const d = new Date(ts); const p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; }
-  function getQuestion(id) { return QUESTIONS.find(q => q.id === id) || null; }
   function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function getBankData() { return BANKS[state.bank].data(); }
+  function getQuestion(id) { return getBankData().find(q => q.id === id) || null; }
 
-  // ================= 记录 =================
-  function getRecords() { return loadJSON(STORAGE_KEY, []); }
-  function saveRecords(r) { saveJSON(STORAGE_KEY, r); }
+  // ============ 记录 ============
+  function getRecords() { return loadJSON(storage.records(), []); }
+  function saveRecords(r) { saveJSON(storage.records(), r); }
   function getDoneIds() {
     const done = new Set();
     getRecords().forEach(r => (r.correct || []).forEach(id => done.add(id)));
     return done;
   }
-  function getFavorites() { return loadJSON(FAVORITE_KEY, []); }
-  function saveFavorites(f) { saveJSON(FAVORITE_KEY, f); }
+  function getWrongIds() {
+    const wrong = new Set();
+    getRecords().forEach(r => (r.wrong || []).forEach(id => wrong.add(id)));
+    return wrong;
+  }
+  function getFavorites() { return loadJSON(storage.favorites(), []); }
+  function saveFavorites(f) { saveJSON(storage.favorites(), f); }
   function toggleFavorite(qid) {
     const f = getFavorites();
     const i = f.indexOf(qid);
@@ -66,23 +84,23 @@
     else { f.push(qid); saveFavorites(f); return true; }
   }
   function isFavorite(qid) { return getFavorites().includes(qid); }
+  function getSettings() { return loadJSON(storage.settings(), { count: 10, mode: 'order', practiceType: 'exam' }); }
+  function saveSettings() { saveJSON(storage.settings(), { count: state.count, mode: state.mode, practiceType: state.practiceType }); }
+  function clearAllRecords() { saveRecords([]); localStorage.removeItem(storage.progress()); }
 
-  function getSettings() { return loadJSON(SETTING_KEY, { count: 10, mode: 'order', practiceType: 'exam' }); }
-  function saveSettings() { saveJSON(SETTING_KEY, { count: state.count, mode: state.mode, practiceType: state.practiceType }); }
-  function clearAllRecords() { saveRecords([]); localStorage.removeItem(PROGRESS_KEY); }
-
-  // ================= 出题 =================
+  // ============ 出题 ============
   function buildQuestionList() {
-    const count = Math.min(state.count, QUESTIONS.length);
+    const bank = getBankData();
+    const count = Math.min(state.count, bank.length);
     const done = getDoneIds();
-    let pending = QUESTIONS.filter(q => !done.has(q.id));
-    if (pending.length === 0) { pending = [...QUESTIONS]; toast('已刷完全部题目，重新开始'); }
+    let pending = bank.filter(q => !done.has(q.id));
+    if (pending.length === 0) { pending = [...bank]; toast('已刷完全部题目，重新开始'); }
     if (state.mode === 'random') pending = shuffle(pending);
     return pending.slice(0, count);
   }
   function shuffle(arr) { const a=[...arr]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 
-  // ================= 计时 =================
+  // ============ 计时 ============
   function startTimer() {
     stopTimer();
     state.startTime = Date.now() - state.elapsed * 1000;
@@ -94,17 +112,18 @@
   }
   function stopTimer() { if (state.timerId) { clearInterval(state.timerId); state.timerId = null; } }
 
-  // ================= 视图 =================
+  // ============ 视图 ============
   function setView(view) {
     state.view = view;
     const inQuiz = (view === 'quiz' || view === 'review');
     bottombar.style.display = inQuiz ? 'flex' : 'none';
-    btnBack.style.display = view === 'home' ? 'none' : 'flex';
+    btnBack.style.display = (view === 'home' || view === 'select') ? 'none' : 'flex';
     btnMenu.style.display = 'flex';
   }
   function render() {
     switch (state.view) {
       case 'home': renderHome(); break;
+      case 'select': renderSelect(); break;
       case 'quiz': renderQuiz(); break;
       case 'result': renderResult(); break;
       case 'history': renderHistory(); break;
@@ -113,12 +132,40 @@
     }
   }
 
-  // ================= 首页 =================
+  // ============ 题库选择页 ============
+  function renderSelect() {
+    topbarTitle.textContent = '选择题库';
+    btnBack.style.display = 'none';
+    page.innerHTML = `
+      <div class="home">
+        ${Object.keys(BANKS).map(k => {
+          const b = BANKS[k];
+          // 统计该题库已完成题数
+          const recs = loadJSON(`zz200_${k}_records_v2`, []);
+          const done = new Set();
+          recs.forEach(r => (r.correct || []).forEach(id => done.add(id)));
+          const total = b.data().length;
+          return `
+            <div class="bank-card" data-bank="${k}">
+              <div class="bank-name">${b.label}</div>
+              <div class="bank-meta">共 ${total} 题 · 已掌握 ${done.size} 题</div>
+            </div>`;
+        }).join('')}
+      </div>`;
+    page.querySelectorAll('.bank-card').forEach(el => el.addEventListener('click', () => {
+      state.bank = el.dataset.bank;
+      setView('home');
+      render();
+    }));
+  }
+
+  // ============ 首页 ============
   function renderHome() {
-    topbarTitle.textContent = '政治理论考前200题';
+    const b = BANKS[state.bank];
+    topbarTitle.textContent = b.label;
     btnBack.style.display = 'none';
     const doneCount = getDoneIds().size;
-    const total = QUESTIONS.length;
+    const total = getBankData().length;
     const records = getRecords();
     const favCount = getFavorites().length;
     const wrongCount = getWrongIds().size;
@@ -126,7 +173,10 @@
     page.innerHTML = `
       <div class="home">
         <div class="home-hero">
-          <h1>政治理论考前刷题</h1>
+          <div class="hero-bank-row">
+            <span class="hero-bank-name">${b.label}</span>
+            <span class="hero-switch" id="btnSwitchBank">切换</span>
+          </div>
           <p>已掌握 ${doneCount}/${total} 题</p>
           <div class="home-progress"><div style="width:${(doneCount/total*100).toFixed(1)}%"></div></div>
         </div>
@@ -171,8 +221,10 @@
     page.querySelectorAll('.mode-item[data-mode]').forEach(el => el.addEventListener('click', () => { state.mode = el.dataset.mode; saveSettings(); renderHome(); }));
     page.querySelectorAll('.mode-item[data-ptype]').forEach(el => el.addEventListener('click', () => { state.practiceType = el.dataset.ptype; saveSettings(); renderHome(); }));
 
+    $('#btnSwitchBank').addEventListener('click', () => { setView('select'); render(); });
+
     $('#btnStart').addEventListener('click', () => {
-      const saved = loadJSON(PROGRESS_KEY, null);
+      const saved = loadJSON(storage.progress(), null);
       if (saved && saved.answers && Object.keys(saved.answers).length > 0 && !saved.submitted && !saved.recite) {
         showConfirm('继续上次练习', `上次练到第 ${saved.current+1} 题，是否继续？`, () => resumeProgress(saved), () => startNew());
       } else {
@@ -184,14 +236,8 @@
     $('#tabFav').addEventListener('click', () => { setView('favorite'); render(); });
     $('#tabHistory').addEventListener('click', () => { setView('history'); render(); });
     $('#btnClear').addEventListener('click', () => {
-      showConfirm('清空记录', '确定清空所有练习记录和收藏吗？', () => { clearAllRecords(); saveFavorites([]); toast('已清空'); renderHome(); }, null, true);
+      showConfirm('清空记录', '确定清空当前题库所有练习记录和收藏吗？', () => { clearAllRecords(); saveFavorites([]); toast('已清空'); renderHome(); }, null, true);
     });
-  }
-
-  function getWrongIds() {
-    const wrong = new Set();
-    getRecords().forEach(r => (r.wrong || []).forEach(id => wrong.add(id)));
-    return wrong;
   }
 
   function startWrongPractice() {
@@ -234,7 +280,7 @@
   }
 
   function saveProgress() {
-    saveJSON(PROGRESS_KEY, {
+    saveJSON(storage.progress(), {
       questions: state.questions.map(q => ({ id: q.id })),
       answers: state.answers,
       current: state.current,
@@ -244,7 +290,7 @@
     });
   }
 
-  // ================= 答题页 =================
+  // ============ 答题页 ============
   function renderQuiz() {
     const q = state.questions[state.current];
     if (!q) { finishOrExit(); return; }
@@ -252,12 +298,12 @@
     const myAns = state.answers[q.id];
     const isReview = state.submitted;
     const isRecite = state.practiceType === 'recite';
-    const revealed = isRecite && !!myAns;  // 背题模式：选中后立即显示对错
+    const revealed = isRecite && !!myAns;
     const fav = isFavorite(q.id);
 
     topbarTitle.textContent = `${state.current+1}/${total}`;
     btnSubmit.textContent = isReview ? '返回' : '提交';
-    btnSubmit.style.display = isRecite && !isReview ? 'none' : 'flex';
+    btnSubmit.style.display = (isRecite && !isReview) ? 'none' : 'flex';
 
     const showResult = isReview || revealed;
 
@@ -302,8 +348,7 @@
         if (isReview) return;
         const L = el.dataset.opt;
         if (isRecite) {
-          // 背题模式：选中即显示对错，不自动跳转
-          if (state.answers[q.id]) return; // 已选过，不允许改
+          if (state.answers[q.id]) return;
           state.answers[q.id] = L;
           saveProgress();
           renderQuiz();
@@ -329,10 +374,9 @@
 
   function renderAnalysisCard(q, myAns) {
     const correct = myAns === q.answer;
-    const title = correct ? '回答正确' : '回答错误';
     return `
       <div class="analysis-card">
-        <div class="analysis-title ${correct?'right':'wrong'}">${title}</div>
+        <div class="analysis-title ${correct?'right':'wrong'}">${correct?'回答正确':'回答错误'}</div>
         <div class="analysis-answer">正确答案：${q.answer}</div>
         <div class="analysis-body">${esc(q.analysis || '暂无解析')}</div>
       </div>
@@ -340,7 +384,7 @@
   }
 
   function selectOption(qid, letter) {
-    if (state.answers[qid]) return; // 已作答不允许改
+    if (state.answers[qid]) return;
     state.answers[qid] = letter;
     saveProgress();
     const idx = state.current;
@@ -354,10 +398,9 @@
   }
 
   function finishOrExit() {
-    // 背题模式结束后直接回首页（不计分）
     if (state.practiceType === 'recite') {
       stopTimer();
-      localStorage.removeItem(PROGRESS_KEY);
+      localStorage.removeItem(storage.progress());
       setView('home');
       render();
       return;
@@ -366,7 +409,7 @@
     render();
   }
 
-  // ================= 答题卡 =================
+  // ============ 答题卡 ============
   function renderCard() {
     const grid = $('#cardGrid');
     const doneCount = Object.keys(state.answers).length;
@@ -386,7 +429,7 @@
     }));
   }
 
-  // ================= 提交 =================
+  // ============ 提交 ============
   function submit() {
     const total = state.questions.length;
     const answered = Object.keys(state.answers).length;
@@ -412,13 +455,13 @@
     const records = getRecords();
     records.push({ id: Date.now(), time: Date.now(), total, score, accuracy, elapsed: state.elapsed, mode: state.mode, correct: correctIds, wrong: wrongIds, answers: { ...state.answers } });
     saveRecords(records);
-    localStorage.removeItem(PROGRESS_KEY);
+    localStorage.removeItem(storage.progress());
     state.lastRecord = records[records.length - 1];
     setView('result');
     render();
   }
 
-  // ================= 结果页 =================
+  // ============ 结果页 ============
   function renderResult() {
     const r = state.lastRecord;
     if (!r) { setView('home'); render(); return; }
@@ -476,7 +519,7 @@
     topbarTitle.textContent = `回顾 ${state.current+1}/${state.questions.length}`;
   }
 
-  // ================= 历史记录 =================
+  // ============ 历史记录 ============
   function renderHistory() {
     topbarTitle.textContent = '答题记录';
     const records = getRecords().slice().reverse();
@@ -506,7 +549,7 @@
     }));
   }
 
-  // ================= 收藏 =================
+  // ============ 收藏 ============
   function renderFavorite() {
     topbarTitle.textContent = '收藏';
     const favs = getFavorites();
@@ -521,7 +564,7 @@
     page.querySelectorAll('.fav-item').forEach(el => el.addEventListener('click', () => reviewQuestion(+el.dataset.qid)));
   }
 
-  // ================= 确认弹窗 =================
+  // ============ 确认弹窗 ============
   function showConfirm(title, msg, onOk, onCancel, danger) {
     $('#confirmTitle').textContent = title;
     $('#confirmMsg').textContent = msg;
@@ -532,10 +575,9 @@
     $('#btnCancel').onclick = () => { confirmMask.style.display = 'none'; onCancel && onCancel(); };
   }
 
-  // ================= 全局事件 =================
+  // ============ 全局事件 ============
   btnBack.addEventListener('click', () => {
     if ((state.view === 'quiz') && !state.submitted) {
-      // 退出前自动保存进度
       stopTimer();
       saveProgress();
       setView('home');
@@ -567,10 +609,11 @@
 
   btnMenu.addEventListener('click', () => {
     if (state.view === 'quiz' || state.view === 'review') { renderCard(); cardMask.style.display = 'flex'; }
+    else if (state.view === 'home') { setView('select'); render(); }
     else { setView('home'); render(); }
   });
 
-  // ================= 滑动切换题目 =================
+  // ============ 滑动切换 ============
   let swipeStartX = 0, swipeStartY = 0, swipeTrack = false;
   page.addEventListener('pointerdown', (e) => {
     if (state.view !== 'quiz' && state.view !== 'review') return;
@@ -584,9 +627,8 @@
     if (state.view !== 'quiz' && state.view !== 'review') return;
     const dx = e.clientX - swipeStartX;
     const dy = e.clientY - swipeStartY;
-    // 横向位移明显大于纵向，判定为横向滑动（避免和纵向滚动冲突）
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      swipeTrack = false; // 已判定为滑动，避免重复触发
+      swipeTrack = false;
       if (dx < 0 && state.current < state.questions.length - 1) { state.current++; saveProgress(); render(); }
       else if (dx > 0 && state.current > 0) { state.current--; saveProgress(); render(); }
     }
@@ -594,7 +636,7 @@
   page.addEventListener('pointerup', () => { swipeTrack = false; }, { passive: true });
   page.addEventListener('pointercancel', () => { swipeTrack = false; }, { passive: true });
 
-  // 键盘（桌面调试）
+  // 键盘
   document.addEventListener('keydown', (e) => {
     if ((state.view !== 'quiz' && state.view !== 'review') || state.submitted) return;
     const key = e.key.toUpperCase();
@@ -609,18 +651,19 @@
     if (e.key === 'ArrowRight' && state.current < state.questions.length-1) { state.current++; saveProgress(); render(); }
   });
 
-  // ================= Service Worker =================
+  // ============ Service Worker ============
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('./service-worker.js').catch(() => {}); });
   }
 
-  // ================= 启动 =================
+  // ============ 启动 ============
   function init() {
+    state.bank = 'A';
     const s = getSettings();
     state.count = s.count || 10;
     state.mode = s.mode || 'order';
     state.practiceType = s.practiceType || 'exam';
-    setView('home');
+    setView('select');
     render();
   }
   init();

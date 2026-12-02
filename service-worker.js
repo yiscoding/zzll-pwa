@@ -1,10 +1,11 @@
-const CACHE_NAME = 'zhengzhi-200-v4';
+const CACHE_NAME = 'zhengzhi-200-v5';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './questions.js',
+  './questions2.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
